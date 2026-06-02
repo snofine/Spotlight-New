@@ -912,7 +912,7 @@ fun SearchResultsLayout(
                                     .padding(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
+                                    imageVector = Icons.Default.Search,
                                     contentDescription = "Instant icon",
                                     tint = Color(0xFF4F46E5),
                                     modifier = Modifier.size(18.dp)
@@ -920,7 +920,7 @@ fun SearchResultsLayout(
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Assistant Search Summary",
+                                text = "Instant Search Summary",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF312E81) // Dark Indigo
@@ -939,7 +939,7 @@ fun SearchResultsLayout(
 
                         if (uiState.isAiLoading && uiState.aiAnswer == null) {
                             Text(
-                                text = "Searching & synthesizing web answer...",
+                                text = "Retrieving web search answer...",
                                 fontSize = 14.sp,
                                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                                 color = Color(0xFF64748B) // Slate 500
@@ -953,7 +953,7 @@ fun SearchResultsLayout(
                             )
                         } else {
                             Text(
-                                text = "Instant AI summaries are powered by Gemini. To enable, ensure a valid key is set in AI Studio Secrets or check connection. Tap icon below to search Google.",
+                                text = "No instant results returned. Tap the link below to run a search directly on Google.",
                                 fontSize = 13.sp,
                                 color = Color(0xFF64748B), // Slate 500
                                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
