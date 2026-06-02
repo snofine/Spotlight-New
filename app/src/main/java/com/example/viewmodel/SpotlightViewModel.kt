@@ -8,6 +8,7 @@ import com.example.model.SearchItem
 import com.example.model.SearchType
 import com.example.util.SearchIndexer
 import com.example.util.GeminiClient
+import com.example.util.GoogleSuggestClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
@@ -25,7 +26,8 @@ data class SpotlightUiState(
     val aiAnswer: String? = null,
     val isAiLoading: Boolean = false,
     val richPreview: com.example.model.RichPreviewData? = null,
-    val isRichLoading: Boolean = false
+    val isRichLoading: Boolean = false,
+    val googleSuggestions: List<String> = emptyList()
 )
 
 enum class ThemeMode {
@@ -47,6 +49,9 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
     private val _displayMode = MutableStateFlow(DisplayMode.FULLSCREEN)
     val displayMode: StateFlow<DisplayMode> = _displayMode.asStateFlow()
 
+    private val _defaultCity = MutableStateFlow("London")
+    val defaultCity: StateFlow<String> = _defaultCity.asStateFlow()
+
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
@@ -58,6 +63,7 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _richPreview = MutableStateFlow<com.example.model.RichPreviewData?>(null)
     private val _isRichLoading = MutableStateFlow(false)
+    private val _googleSuggestions = MutableStateFlow<List<String>>(emptyList())
 
     // Combined state for clean material display
     val uiState: StateFlow<SpotlightUiState> = combine(
@@ -66,7 +72,8 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
         _aiAnswer,
         _isAiLoading,
         _richPreview,
-        _isRichLoading
+        _isRichLoading,
+        _googleSuggestions
     ) { args ->
         val currentQuery = args[0] as String
         val recent = args[1] as List<String>
@@ -74,6 +81,7 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
         val loading = args[3] as Boolean
         val richRes = args[4] as com.example.model.RichPreviewData?
         val richLoading = args[5] as Boolean
+        val suggestions = args[6] as List<String>
 
         if (currentQuery.trim().isEmpty()) {
             SpotlightUiState(
@@ -83,7 +91,8 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
                 aiAnswer = null,
                 isAiLoading = false,
                 richPreview = null,
-                isRichLoading = false
+                isRichLoading = false,
+                googleSuggestions = emptyList()
             )
         } else {
             // Index synchronously on dispatchers to keep UI snappy
@@ -105,7 +114,8 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
                 aiAnswer = aiRes,
                 isAiLoading = loading,
                 richPreview = richRes,
-                isRichLoading = richLoading
+                isRichLoading = richLoading,
+                googleSuggestions = suggestions
             )
         }
     }.stateIn(
@@ -121,6 +131,9 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
 
         val savedDisplay = sharedPrefs.getString("display_mode", DisplayMode.FULLSCREEN.name) ?: DisplayMode.FULLSCREEN.name
         _displayMode.value = try { DisplayMode.valueOf(savedDisplay) } catch (e: Exception) { DisplayMode.FULLSCREEN }
+
+        val savedCity = sharedPrefs.getString("default_city", "London") ?: "London"
+        _defaultCity.value = savedCity
 
         loadRecentSearches()
         viewModelScope.launch(Dispatchers.IO) {
@@ -162,9 +175,24 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
                         return@collectLatest
                     }
                     _isRichLoading.value = true
-                    val preview = com.example.util.RichPreviewClient.getRichForecastOrNull(trimmed)
+                    val preview = com.example.util.RichPreviewClient.getRichForecastOrNull(trimmed, defaultCity = _defaultCity.value)
                     _richPreview.value = preview
                     _isRichLoading.value = false
+                }
+        }
+
+        // Automatic Google Instant Search Suggestion retrieval
+        viewModelScope.launch {
+            _query
+                .debounce(200)
+                .collectLatest { currentQuery ->
+                    val trimmed = currentQuery.trim()
+                    if (trimmed.isEmpty()) {
+                        _googleSuggestions.value = emptyList()
+                        return@collectLatest
+                    }
+                    val suggestions = GoogleSuggestClient.getSuggestions(trimmed)
+                    _googleSuggestions.value = suggestions
                 }
         }
     }
@@ -177,6 +205,13 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
     fun setDisplayMode(mode: DisplayMode) {
         _displayMode.value = mode
         sharedPrefs.edit().putString("display_mode", mode.name).apply()
+    }
+
+    fun setDefaultCity(city: String) {
+        val trimmed = city.trim()
+        val finalCity = if (trimmed.isEmpty()) "London" else trimmed
+        _defaultCity.value = finalCity
+        sharedPrefs.edit().putString("default_city", finalCity).apply()
     }
 
 

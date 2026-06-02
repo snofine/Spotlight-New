@@ -17,9 +17,9 @@ import java.util.concurrent.TimeUnit
 object RichPreviewClient {
     private const val TAG = "RichPreviewClient"
 
-    // Multi-category LruCache for rich previews
-    private val weatherCache = LruCache<String, RichPreviewData.Weather>(50)
-    private val currencyCache = LruCache<String, RichPreviewData.Currency>(50)
+    // Multi-category cache for rich previews using standard LinkedHashMap
+    private val weatherCache = LinkedHashMap<String, RichPreviewData.Weather>(50, 0.75f, true)
+    private val currencyCache = LinkedHashMap<String, RichPreviewData.Currency>(50, 0.75f, true)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -40,7 +40,7 @@ object RichPreviewClient {
         "AED" to "UAE Dirham / Дирхам ОАЭ 🇦🇪"
     )
 
-    suspend fun getRichForecastOrNull(query: String): RichPreviewData? = withContext(Dispatchers.IO) {
+    suspend fun getRichForecastOrNull(query: String, defaultCity: String = "London"): RichPreviewData? = withContext(Dispatchers.IO) {
         val trimmed = query.trim().lowercase()
         if (trimmed.isEmpty()) return@withContext null
 
@@ -52,7 +52,7 @@ object RichPreviewClient {
 
             // Priority 2: Weather Queries
             if (isWeatherQuery(trimmed)) {
-                return@withContext fetchWeatherData(trimmed)
+                return@withContext fetchWeatherData(trimmed, defaultCity)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error resolving rich preview", e)
@@ -73,7 +73,7 @@ object RichPreviewClient {
 
     private fun fetchCurrencyData(query: String): RichPreviewData.Currency? {
         // Check cache
-        val cached = currencyCache.get(query)
+        val cached = synchronized(currencyCache) { currencyCache[query] }
         if (cached != null) return cached
 
         try {
@@ -153,7 +153,15 @@ object RichPreviewClient {
                 conversionResult = conversionString
             )
 
-            currencyCache.put(query, currencyResult)
+            synchronized(currencyCache) {
+                if (currencyCache.size >= 50) {
+                    val oldestKey = currencyCache.keys.firstOrNull()
+                    if (oldestKey != null) {
+                        currencyCache.remove(oldestKey)
+                    }
+                }
+                currencyCache[query] = currencyResult
+            }
             return currencyResult
         } catch (e: Exception) {
             Log.e(TAG, "Failed to resolve currency conversion endpoint", e)
@@ -161,12 +169,13 @@ object RichPreviewClient {
         return null
     }
 
-    private fun fetchWeatherData(query: String): RichPreviewData.Weather? {
-        val cached = weatherCache.get(query)
+    private fun fetchWeatherData(query: String, defaultCity: String): RichPreviewData.Weather? {
+        val cacheKey = query + "_" + defaultCity.lowercase()
+        val cached = synchronized(weatherCache) { weatherCache[cacheKey] }
         if (cached != null) return cached
 
         // 1. Resolve city name from query
-        var cityName = "London" // default
+        var cityName = defaultCity // default
         val stopWords = listOf("weather", "forecast", "temp", "in", "for", "погода", "в", "прогноз")
         val cleanTokens = query.split("\\s+".toRegex()).filter { !stopWords.contains(it.lowercase()) }
         if (cleanTokens.isNotEmpty()) {
@@ -259,7 +268,15 @@ object RichPreviewClient {
                 hourlyForecast = hourlyItems
             )
 
-            weatherCache.put(query, weatherObj)
+            synchronized(weatherCache) {
+                if (weatherCache.size >= 50) {
+                    val oldestKey = weatherCache.keys.firstOrNull()
+                    if (oldestKey != null) {
+                        weatherCache.remove(oldestKey)
+                    }
+                }
+                weatherCache[cacheKey] = weatherObj
+            }
             return weatherObj
         } catch (e: Exception) {
             Log.e(TAG, "Failed resolving location or weather stats", e)

@@ -130,7 +130,13 @@ fun SpotlightSearchScreen(viewModel: SpotlightViewModel) {
     // Automatically focus when requested from homescreen entry points
     LaunchedEffect(Unit) {
         delay(120)
-        focusRequester.requestFocus()
+        if (!showSettingsDialog) {
+            try {
+                focusRequester.requestFocus()
+            } catch (e: Exception) {
+                // Safeguard against virtual display focus errors
+            }
+        }
     }
 
     if (showSettingsDialog) {
@@ -211,7 +217,11 @@ fun SpotlightSearchScreen(viewModel: SpotlightViewModel) {
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
-                                onClick = { showSettingsDialog = true },
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    showSettingsDialog = true
+                                },
                                 modifier = Modifier
                                     .size(36.dp)
                                     .testTag("settings_button")
@@ -329,6 +339,9 @@ fun SpotlightSearchScreen(viewModel: SpotlightViewModel) {
                                     performAction(context, item, { updatedText ->
                                         viewModel.onQueryChanged(updatedText)
                                     })
+                                },
+                                onQueryChanged = { query ->
+                                    viewModel.onQueryChanged(query)
                                 }
                             )
                         }
@@ -380,7 +393,11 @@ fun SpotlightSearchScreen(viewModel: SpotlightViewModel) {
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { showSettingsDialog = true },
+                            onClick = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                showSettingsDialog = true
+                            },
                             modifier = Modifier
                                 .size(36.dp)
                                 .testTag("settings_button")
@@ -493,6 +510,9 @@ fun SpotlightSearchScreen(viewModel: SpotlightViewModel) {
                                 performAction(context, item, { updatedText ->
                                     viewModel.onQueryChanged(updatedText)
                                 })
+                            },
+                            onQueryChanged = { query ->
+                                viewModel.onQueryChanged(query)
                             }
                         )
                     }
@@ -690,7 +710,8 @@ fun ShortcutBadge(
 @Composable
 fun SearchResultsLayout(
     uiState: SpotlightUiState,
-    onItemClicked: (SearchItem) -> Unit
+    onItemClicked: (SearchItem) -> Unit,
+    onQueryChanged: (String) -> Unit
 ) {
     val totalMatches = uiState.apps.size + uiState.settings.size + (if (uiState.mathResult != null) 1 else 0)
     val isDark = isSystemInDarkTheme()
@@ -852,7 +873,7 @@ fun SearchResultsLayout(
         }
 
         // 3.5. Google Instant Answer (AI assistance)
-        if (uiState.webSearch != null && (uiState.isAiLoading || uiState.aiAnswer != null)) {
+        if (uiState.webSearch != null) {
             item {
                 Text(
                     text = "GOOGLE INSTANT ANSWER",
@@ -930,6 +951,13 @@ fun SearchResultsLayout(
                                 color = Color(0xFF1E293B), // Slate 800
                                 lineHeight = 20.sp
                             )
+                        } else {
+                            Text(
+                                text = "Instant AI summaries are powered by Gemini. To enable, ensure a valid key is set in AI Studio Secrets or check connection. Tap icon below to search Google.",
+                                fontSize = 13.sp,
+                                color = Color(0xFF64748B), // Slate 500
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
@@ -949,6 +977,70 @@ fun SearchResultsLayout(
                                   color = Color(0xFF4F46E5),
                                   fontWeight = FontWeight.Medium
                               )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+
+        // 3.8. Google Instant Search Suggestions (live predictive completion)
+        if (uiState.googleSuggestions.isNotEmpty()) {
+            item {
+                Text(
+                    text = "GOOGLE INSTANT WEB SUGGESTIONS",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0284C7), // Light Blue 600
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column {
+                        uiState.googleSuggestions.forEachIndexed { index, suggestion ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onQueryChanged(suggestion)
+                                    }
+                                    .padding(vertical = 12.dp, horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Suggestion",
+                                    tint = Color(0xFF94A3B8), // slate 400
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = suggestion,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Fill suggestion",
+                                    tint = Color(0xFF94A3B8),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+
+                            if (index < uiState.googleSuggestions.size - 1) {
+                                HorizontalDivider(
+                                    color = Color(0xFFF1F5F9),
+                                    thickness = 1.dp,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1290,6 +1382,9 @@ fun SettingsDialog(
     currentDisplay: com.example.viewmodel.DisplayMode,
     onDismiss: () -> Unit
 ) {
+    val defaultCity by viewModel.defaultCity.collectAsState()
+    var cityInput by remember { mutableStateOf(defaultCity) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -1372,6 +1467,53 @@ fun SettingsDialog(
                             onClick = { viewModel.setDisplayMode(com.example.viewmodel.DisplayMode.ASSISTANT_OVERLAY) }
                         )
                     }
+                }
+
+                HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+
+                // Section 3: Default Home Weather City
+                Column {
+                    Text(
+                        text = "DEFAULT HOME CITY / ГОРОД ПО УМОЛЧАНИЮ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF64748B),
+                        letterSpacing = 0.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cityInput,
+                        onValueChange = {
+                            cityInput = it
+                            viewModel.setDefaultCity(it)
+                        },
+                        placeholder = { Text("e.g. London / Moscow / Paris") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedBorderColor = Color(0xFF4F46E5),
+                            unfocusedBorderColor = Color(0xFFE2E8F0),
+                            cursorColor = Color(0xFF4F46E5)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Place,
+                                contentDescription = null,
+                                tint = Color(0xFF64748B),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Used automatically when you query \"weather\" without specifying a city / Начнет показываться сразу, если написать погода.",
+                        fontSize = 10.sp,
+                        color = Color(0xFF64748B),
+                        lineHeight = 13.sp
+                    )
                 }
 
                 HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)

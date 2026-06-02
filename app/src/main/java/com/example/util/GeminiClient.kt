@@ -18,12 +18,14 @@ object GeminiClient {
     private const val MODEL = "gemini-3.5-flash"
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
-    // Ultra-fast in-memory cache for up to 100 recent AI answers
-    private val answerCache = LruCache<String, String>(100)
+    // Ultra-fast in-memory cache for up to 100 recent AI answers using standard LinkedHashMap
+    private val answerCache = LinkedHashMap<String, String>(100, 0.75f, true)
 
     fun isCached(query: String): Boolean {
         val trimmedQuery = query.trim().lowercase()
-        return answerCache.get(trimmedQuery) != null
+        return synchronized(answerCache) {
+            answerCache.containsKey(trimmedQuery)
+        }
     }
 
     private val client = OkHttpClient.Builder()
@@ -37,7 +39,7 @@ object GeminiClient {
         if (trimmedQuery.isEmpty()) return@withContext null
 
         // Check local cache first for sub-millisecond response
-        val cachedAnswer = answerCache.get(trimmedQuery)
+        val cachedAnswer = synchronized(answerCache) { answerCache[trimmedQuery] }
         if (cachedAnswer != null) {
             Log.d(TAG, "Cache hit for query: $trimmedQuery")
             return@withContext cachedAnswer
@@ -87,7 +89,15 @@ object GeminiClient {
                 if (responseText.isNotEmpty()) {
                     val finalResult = responseText.trim()
                     // Store successful response in the cache
-                    answerCache.put(trimmedQuery, finalResult)
+                    synchronized(answerCache) {
+                        if (answerCache.size >= 100) {
+                            val oldestKey = answerCache.keys.firstOrNull()
+                            if (oldestKey != null) {
+                                answerCache.remove(oldestKey)
+                            }
+                        }
+                        answerCache[trimmedQuery] = finalResult
+                    }
                     return@withContext finalResult
                 }
             }
