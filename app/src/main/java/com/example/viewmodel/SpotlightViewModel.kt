@@ -23,7 +23,9 @@ data class SpotlightUiState(
     val webSearch: SearchItem? = null,
     val recentSearches: List<String> = emptyList(),
     val aiAnswer: String? = null,
-    val isAiLoading: Boolean = false
+    val isAiLoading: Boolean = false,
+    val richPreview: com.example.model.RichPreviewData? = null,
+    val isRichLoading: Boolean = false
 )
 
 enum class ThemeMode {
@@ -54,20 +56,34 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
     private val _aiAnswer = MutableStateFlow<String?>(null)
     private val _isAiLoading = MutableStateFlow(false)
 
+    private val _richPreview = MutableStateFlow<com.example.model.RichPreviewData?>(null)
+    private val _isRichLoading = MutableStateFlow(false)
+
     // Combined state for clean material display
     val uiState: StateFlow<SpotlightUiState> = combine(
         _query,
         _recentSearches,
         _aiAnswer,
-        _isAiLoading
-    ) { currentQuery, recent, aiRes, loading ->
+        _isAiLoading,
+        _richPreview,
+        _isRichLoading
+    ) { args ->
+        val currentQuery = args[0] as String
+        val recent = args[1] as List<String>
+        val aiRes = args[2] as String?
+        val loading = args[3] as Boolean
+        val richRes = args[4] as com.example.model.RichPreviewData?
+        val richLoading = args[5] as Boolean
+
         if (currentQuery.trim().isEmpty()) {
             SpotlightUiState(
                 query = currentQuery,
                 isSearching = false,
                 recentSearches = recent,
                 aiAnswer = null,
-                isAiLoading = false
+                isAiLoading = false,
+                richPreview = null,
+                isRichLoading = false
             )
         } else {
             // Index synchronously on dispatchers to keep UI snappy
@@ -87,7 +103,9 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
                 webSearch = webSearchItem,
                 recentSearches = recent,
                 aiAnswer = aiRes,
-                isAiLoading = loading
+                isAiLoading = loading,
+                richPreview = richRes,
+                isRichLoading = richLoading
             )
         }
     }.stateIn(
@@ -131,6 +149,24 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
                     _isAiLoading.value = false
                 }
         }
+
+        // Automatic Rich Preview lookup with dynamic weather / currency API calls (extremely fast)
+        viewModelScope.launch {
+            _query
+                .debounce(250)
+                .collectLatest { currentQuery ->
+                    val trimmed = currentQuery.trim()
+                    if (trimmed.isEmpty()) {
+                        _richPreview.value = null
+                        _isRichLoading.value = false
+                        return@collectLatest
+                    }
+                    _isRichLoading.value = true
+                    val preview = com.example.util.RichPreviewClient.getRichForecastOrNull(trimmed)
+                    _richPreview.value = preview
+                    _isRichLoading.value = false
+                }
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -148,6 +184,7 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
         _query.value = newQuery
         // Reset state promptly on keystrokes
         _aiAnswer.value = null
+        _richPreview.value = null
         val trimmed = newQuery.trim()
         if (trimmed.isEmpty()) {
             _isAiLoading.value = false
@@ -161,6 +198,8 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
         _query.value = ""
         _aiAnswer.value = null
         _isAiLoading.value = false
+        _richPreview.value = null
+        _isRichLoading.value = false
     }
 
     fun addToRecentSearches(searchQuery: String) {

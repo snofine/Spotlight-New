@@ -693,12 +693,59 @@ fun SearchResultsLayout(
     onItemClicked: (SearchItem) -> Unit
 ) {
     val totalMatches = uiState.apps.size + uiState.settings.size + (if (uiState.mathResult != null) 1 else 0)
+    val isDark = isSystemInDarkTheme()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
+        // 0. Rich structured previews (Weather / Currency / rates)
+        if (uiState.isRichLoading) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Start
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = Color(0xFF4F46E5),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "Resolving structured search results...",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        if (uiState.richPreview != null) {
+            item {
+                when (val preview = uiState.richPreview) {
+                    is com.example.model.RichPreviewData.Weather -> {
+                        com.example.ui.RichWeatherCard(weather = preview, isDarkTheme = isDark)
+                    }
+                    is com.example.model.RichPreviewData.Currency -> {
+                        com.example.ui.RichCurrencyCard(currency = preview, isDarkTheme = isDark)
+                    }
+                    else -> {}
+                }
+            }
+        }
+
         // 1. Math solver row
         if (uiState.mathResult != null) {
             item {
