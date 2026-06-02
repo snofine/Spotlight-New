@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.model.SearchItem
 import com.example.model.SearchType
 import com.example.util.SearchIndexer
+import com.example.util.GeminiClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -19,12 +21,29 @@ data class SpotlightUiState(
     val settings: List<SearchItem> = emptyList(),
     val mathResult: SearchItem? = null,
     val webSearch: SearchItem? = null,
-    val recentSearches: List<String> = emptyList()
+    val recentSearches: List<String> = emptyList(),
+    val aiAnswer: String? = null,
+    val isAiLoading: Boolean = false
 )
 
+enum class ThemeMode {
+    LIGHT, DARK, SYSTEM
+}
+
+enum class DisplayMode {
+    FULLSCREEN, ASSISTANT_OVERLAY
+}
+
+@OptIn(FlowPreview::class)
 class SpotlightViewModel(application: Application) : AndroidViewModel(application) {
 
     private val sharedPrefs = application.getSharedPreferences("spotlight_prefs", Context.MODE_PRIVATE)
+
+    private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _displayMode = MutableStateFlow(DisplayMode.FULLSCREEN)
+    val displayMode: StateFlow<DisplayMode> = _displayMode.asStateFlow()
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -32,16 +51,23 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
     private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
+    private val _aiAnswer = MutableStateFlow<String?>(null)
+    private val _isAiLoading = MutableStateFlow(false)
+
     // Combined state for clean material display
     val uiState: StateFlow<SpotlightUiState> = combine(
         _query,
-        _recentSearches
-    ) { currentQuery, recent ->
+        _recentSearches,
+        _aiAnswer,
+        _isAiLoading
+    ) { currentQuery, recent, aiRes, loading ->
         if (currentQuery.trim().isEmpty()) {
             SpotlightUiState(
                 query = currentQuery,
                 isSearching = false,
-                recentSearches = recent
+                recentSearches = recent,
+                aiAnswer = null,
+                isAiLoading = false
             )
         } else {
             // Index synchronously on dispatchers to keep UI snappy
@@ -59,7 +85,9 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
                 settings = settingsList,
                 mathResult = mathRes,
                 webSearch = webSearchItem,
-                recentSearches = recent
+                recentSearches = recent,
+                aiAnswer = aiRes,
+                isAiLoading = loading
             )
         }
     }.stateIn(
@@ -69,15 +97,70 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     init {
+        // Load persistent settings
+        val savedTheme = sharedPrefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
+        _themeMode.value = try { ThemeMode.valueOf(savedTheme) } catch (e: Exception) { ThemeMode.SYSTEM }
+
+        val savedDisplay = sharedPrefs.getString("display_mode", DisplayMode.FULLSCREEN.name) ?: DisplayMode.FULLSCREEN.name
+        _displayMode.value = try { DisplayMode.valueOf(savedDisplay) } catch (e: Exception) { DisplayMode.FULLSCREEN }
+
         loadRecentSearches()
+        viewModelScope.launch(Dispatchers.IO) {
+            SearchIndexer.preCacheApps(getApplication())
+        }
+        
+        // Automatic Instant AI search on typing debounce (lowered to 300ms for rapid responses)
+        viewModelScope.launch {
+            _query
+                .debounce(300)
+                .collectLatest { currentQuery ->
+                    val trimmed = currentQuery.trim()
+                    if (trimmed.isEmpty()) {
+                        _aiAnswer.value = null
+                        _isAiLoading.value = false
+                        return@collectLatest
+                    }
+                    val alreadyCached = GeminiClient.isCached(trimmed)
+                    if (!alreadyCached) {
+                        _isAiLoading.value = true
+                    }
+                    _aiAnswer.value = null
+                    
+                    val answer = GeminiClient.getInstantAnswer(trimmed)
+                    _aiAnswer.value = answer
+                    _isAiLoading.value = false
+                }
+        }
     }
+
+    fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
+        sharedPrefs.edit().putString("theme_mode", mode.name).apply()
+    }
+
+    fun setDisplayMode(mode: DisplayMode) {
+        _displayMode.value = mode
+        sharedPrefs.edit().putString("display_mode", mode.name).apply()
+    }
+
 
     fun onQueryChanged(newQuery: String) {
         _query.value = newQuery
+        // Reset state promptly on keystrokes
+        _aiAnswer.value = null
+        val trimmed = newQuery.trim()
+        if (trimmed.isEmpty()) {
+            _isAiLoading.value = false
+        } else {
+            // Only set AI loading to true if the result isn't already immediately cached
+            _isAiLoading.value = !GeminiClient.isCached(trimmed)
+        }
     }
 
     fun clearQuery() {
         _query.value = ""
+        _aiAnswer.value = null
+        _isAiLoading.value = false
     }
 
     fun addToRecentSearches(searchQuery: String) {

@@ -100,21 +100,60 @@ object SearchIndexer {
         )
     )
 
-    fun searchApps(context: Context, query: String): List<SearchItem> {
-        if (query.trim().isEmpty()) return emptyList()
-        val filterQuery = query.lowercase().trim()
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        
-        return try {
-            val resolvedInfos = pm.queryIntentActivities(mainIntent, 0)
-            resolvedInfos.mapNotNull { resolveInfo ->
-                val title = resolveInfo.activityInfo.loadLabel(pm).toString()
-                val pkgName = resolveInfo.activityInfo.packageName
-                if (title.lowercase().contains(filterQuery) || pkgName.lowercase().contains(filterQuery)) {
-                    SearchItem(
+    private data class CachedAppItem(
+        val item: SearchItem,
+        val titleLower: String,
+        val pkgLower: String
+    )
+
+    private data class CachedSettingItem(
+        val item: SearchItem,
+        val keywordsLower: List<String>,
+        val titleLower: String,
+        val descLower: String
+    )
+
+    @Volatile
+    private var cachedApps: List<SearchItem>? = null
+
+    @Volatile
+    private var cachedAppItemsList: List<CachedAppItem>? = null
+
+    private val cachedSettingsItems: List<SearchItem> = settingsShortcuts.map { setting ->
+        SearchItem(
+            id = setting.id,
+            title = setting.title,
+            subtitle = setting.description,
+            type = SearchType.SETTING,
+            launchIntentAction = setting.action,
+            iconName = setting.iconName
+        )
+    }
+
+    private val precomputedSettings: List<CachedSettingItem> = settingsShortcuts.zip(cachedSettingsItems).map { (setting, item) ->
+        CachedSettingItem(
+            item = item,
+            keywordsLower = setting.keywords.map { it.lowercase() },
+            titleLower = setting.title.lowercase(),
+            descLower = setting.description.lowercase()
+        )
+    }
+
+    fun preCacheApps(context: Context) {
+        if (cachedApps != null) return
+        synchronized(this) {
+            if (cachedApps != null) return
+            try {
+                val pm = context.packageManager
+                val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                }
+                val resolvedInfos = pm.queryIntentActivities(mainIntent, 0)
+                
+                val items = resolvedInfos.mapNotNull { resolveInfo ->
+                    val title = resolveInfo.activityInfo.loadLabel(pm).toString()
+                    val pkgName = resolveInfo.activityInfo.packageName
+                    val searchItem = SearchItem(
                         id = "app_$pkgName",
                         title = title,
                         subtitle = pkgName,
@@ -123,31 +162,46 @@ object SearchIndexer {
                         launchIntentAction = Intent.ACTION_MAIN,
                         iconDrawable = resolveInfo.activityInfo.loadIcon(pm)
                     )
-                } else null
-            }.distinctBy { it.packageName }
-        } catch (e: Exception) {
-            emptyList()
+                    CachedAppItem(
+                        item = searchItem,
+                        titleLower = title.lowercase(),
+                        pkgLower = pkgName.lowercase()
+                    )
+                }.distinctBy { it.item.packageName }
+                
+                cachedAppItemsList = items
+                cachedApps = items.map { it.item }
+            } catch (e: Exception) {
+                cachedAppItemsList = emptyList()
+                cachedApps = emptyList()
+            }
         }
+    }
+
+    fun searchApps(context: Context, query: String): List<SearchItem> {
+        if (query.trim().isEmpty()) return emptyList()
+        val filterQuery = query.lowercase().trim()
+        
+        if (cachedAppItemsList == null) {
+            preCacheApps(context)
+        }
+        
+        val appsList = cachedAppItemsList ?: emptyList()
+        return appsList.filter { cache ->
+            cache.titleLower.contains(filterQuery) ||
+            cache.pkgLower.contains(filterQuery)
+        }.map { it.item }
     }
 
     fun searchSettings(query: String): List<SearchItem> {
         if (query.trim().isEmpty()) return emptyList()
         val filterQuery = query.lowercase().trim()
         
-        return settingsShortcuts.filter { setting ->
-            setting.title.lowercase().contains(filterQuery) ||
-            setting.description.lowercase().contains(filterQuery) ||
-            setting.keywords.any { it.contains(filterQuery) }
-        }.map { setting ->
-            SearchItem(
-                id = setting.id,
-                title = setting.title,
-                subtitle = setting.description,
-                type = SearchType.SETTING,
-                launchIntentAction = setting.action,
-                iconName = setting.iconName
-            )
-        }
+        return precomputedSettings.filter { cache ->
+            cache.titleLower.contains(filterQuery) ||
+            cache.descLower.contains(filterQuery) ||
+            cache.keywordsLower.any { it.contains(filterQuery) }
+        }.map { it.item }
     }
 
     fun evaluateMathExpression(query: String): SearchItem? {

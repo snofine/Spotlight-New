@@ -68,12 +68,21 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            MyApplicationTheme {
-                val highDensityBg = Color(0xFFF3F4F9)
+            val themeMode by viewModel.themeMode.collectAsState()
+            val displayMode by viewModel.displayMode.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val useDark = when (themeMode) {
+                com.example.viewmodel.ThemeMode.LIGHT -> false
+                com.example.viewmodel.ThemeMode.DARK -> true
+                com.example.viewmodel.ThemeMode.SYSTEM -> systemDark
+            }
+
+            MyApplicationTheme(darkTheme = useDark) {
+                val highDensityBg = if (useDark) Color(0xFF0F172A) else Color(0xFFF3F4F9)
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = highDensityBg
+                    color = if (displayMode == com.example.viewmodel.DisplayMode.ASSISTANT_OVERLAY) Color.Transparent else highDensityBg
                 ) {
                     SpotlightSearchScreen(viewModel = viewModel)
                 }
@@ -108,11 +117,15 @@ class MainActivity : ComponentActivity() {
 fun SpotlightSearchScreen(viewModel: SpotlightViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val rawQuery by viewModel.query.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
+    val displayMode by viewModel.displayMode.collectAsState()
     val context = LocalContext.current
 
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    var showSettingsDialog by remember { mutableStateOf(false) }
 
     // Automatically focus when requested from homescreen entry points
     LaunchedEffect(Unit) {
@@ -120,148 +133,369 @@ fun SpotlightSearchScreen(viewModel: SpotlightViewModel) {
         focusRequester.requestFocus()
     }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-        containerColor = Color.Transparent
-    ) { innerPadding ->
-        Column(
+    if (showSettingsDialog) {
+        SettingsDialog(
+            viewModel = viewModel,
+            currentTheme = themeMode,
+            currentDisplay = displayMode,
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (displayMode == com.example.viewmodel.DisplayMode.ASSISTANT_OVERLAY) {
+        // Assistant Overlay style
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp)
-        ) {
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Main Brand Title
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.AllInclusive,
-                        contentDescription = "Spotlight Symbol",
-                        tint = Color(0xFF4F46E5), // Indigo-600
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Spotlight",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1E293B), // Slate 800
-                        fontFamily = FontFamily.SansSerif
-                    )
+                .background(Color(0x990F172A)) // Semi-transparent dark overlay
+                .clickable {
+                    // Tap on background dismisses / closes app
+                    (context as? android.app.Activity)?.finish()
                 }
-                
-                // Visual Pulse glowing node
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(if (uiState.isSearching) Color(0xFF10B981) else Color(0xFF94A3B8)) // Green/Slate
-                )
-            }
-
-            // Input Spotlight rounded text field (Modern High Density style: white, shadowed, slate border)
-            OutlinedTextField(
-                value = rawQuery,
-                onValueChange = { viewModel.onQueryChanged(it) },
+        ) {
+            Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .testTag("search_text_field"),
-                placeholder = {
-                    Text(
-                        text = "Search apps, settings, solve math...",
-                        color = Color(0xFF64748B), // Slate 500
-                        fontSize = 16.sp
+                    .fillMaxHeight(0.82f)
+                    .align(Alignment.BottomCenter)
+                    .clickable(enabled = false, onClick = {}) // stop clicks propagation
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    // Assistant pill top bar drag indicator
+                    Box(
+                        modifier = Modifier
+                            .padding(vertical = 12.dp)
+                            .width(42.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.outline)
+                            .align(Alignment.CenterHorizontally)
                     )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search icon",
-                        tint = Color(0xFF4F46E5) // Indigo-600
-                    )
-                },
-                trailingIcon = {
-                    if (rawQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { viewModel.clearQuery() },
-                            modifier = Modifier.testTag("clear_button")
-                        ) {
+
+                    // Header row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Clear search",
-                                tint = Color(0xFF64748B) // Slate 500
+                                imageVector = Icons.Default.AllInclusive,
+                                contentDescription = "Spotlight Symbol",
+                                tint = Color(0xFF4F46E5),
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Assistant Search",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontFamily = FontFamily.SansSerif
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { showSettingsDialog = true },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            IconButton(
+                                onClick = { (context as? android.app.Activity)?.finish() },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Rounded search bar inside sheet
+                    OutlinedTextField(
+                        value = rawQuery,
+                        onValueChange = { viewModel.onQueryChanged(it) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .testTag("search_text_field"),
+                        placeholder = {
+                            Text(
+                                text = "Search apps, settings, solve math...",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                fontSize = 15.sp
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search icon",
+                                tint = Color(0xFF4F46E5)
+                            )
+                        },
+                        trailingIcon = {
+                            if (rawQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { viewModel.clearQuery() },
+                                    modifier = Modifier.testTag("clear_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Clear search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Search
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (rawQuery.isNotEmpty()) {
+                                    viewModel.addToRecentSearches(rawQuery)
+                                }
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                            }
+                        ),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFFCBD5E1),
+                            unfocusedBorderColor = Color(0xFFE2E8F0),
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        singleLine = true
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    AnimatedContent(
+                        targetState = uiState.isSearching,
+                        transitionSpec = {
+                            fadeIn() togetherWith fadeOut()
+                        },
+                        label = "Spotlight_Assistant_Animation"
+                    ) { isSearchingState ->
+                        if (!isSearchingState) {
+                            HomeScreenDefaultState(
+                                recentSearches = uiState.recentSearches,
+                                onRecentItemClick = { query ->
+                                    viewModel.onQueryChanged(query)
+                                },
+                                onRemoveRecent = { query ->
+                                    viewModel.removeRecentSearch(query)
+                                },
+                                onClearAll = {
+                                    viewModel.clearAllRecent()
+                                }
+                            )
+                        } else {
+                            SearchResultsLayout(
+                                uiState = uiState,
+                                onItemClicked = { item ->
+                                    viewModel.addToRecentSearches(rawQuery)
+                                    performAction(context, item, { updatedText ->
+                                        viewModel.onQueryChanged(updatedText)
+                                    })
+                                }
                             )
                         }
                     }
-                },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Search
-                ),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        if (rawQuery.isNotEmpty()) {
-                            viewModel.addToRecentSearches(rawQuery)
-                        }
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
+                }
+            }
+        }
+    } else {
+        // Full screen style
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            containerColor = Color.Transparent
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp)
+            ) {
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Main Brand Title
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.AllInclusive,
+                            contentDescription = "Spotlight Symbol",
+                            tint = Color(0xFF4F46E5),
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Spotlight",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontFamily = FontFamily.SansSerif
+                        )
                     }
-                ),
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFFCBD5E1), // Slate 300
-                    unfocusedBorderColor = Color(0xFFE2E8F0), // Slate 200
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    focusedTextColor = Color(0xFF1E293B),
-                    unfocusedTextColor = Color(0xFF1E293B)
-                ),
-                singleLine = true
-            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showSettingsDialog = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Settings",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(if (uiState.isSearching) Color(0xFF10B981) else Color(0xFF94A3B8))
+                        )
+                    }
+                }
 
-            AnimatedContent(
-                targetState = uiState.isSearching,
-                transitionSpec = {
-                    fadeIn() togetherWith fadeOut()
-                },
-                label = "Spotlight_Main_Animation_View"
-            ) { isSearchingState ->
-                if (!isSearchingState) {
-                    HomeScreenDefaultState(
-                        recentSearches = uiState.recentSearches,
-                        onRecentItemClick = { query ->
-                            viewModel.onQueryChanged(query)
-                        },
-                        onRemoveRecent = { query ->
-                            viewModel.removeRecentSearch(query)
-                        },
-                        onClearAll = {
-                            viewModel.clearAllRecent()
+                // Input Spotlight rounded text field
+                OutlinedTextField(
+                    value = rawQuery,
+                    onValueChange = { viewModel.onQueryChanged(it) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("search_text_field"),
+                    placeholder = {
+                        Text(
+                            text = "Search apps, settings, solve math...",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            fontSize = 16.sp
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search icon",
+                            tint = Color(0xFF4F46E5)
+                        )
+                    },
+                    trailingIcon = {
+                        if (rawQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.clearQuery() },
+                                modifier = Modifier.testTag("clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                    )
-                } else {
-                    SearchResultsLayout(
-                        uiState = uiState,
-                        onItemClicked = { item ->
-                            viewModel.addToRecentSearches(rawQuery)
-                            performAction(context, item, { updatedText ->
-                                viewModel.onQueryChanged(updatedText)
-                            })
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Search
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            if (rawQuery.isNotEmpty()) {
+                                viewModel.addToRecentSearches(rawQuery)
+                            }
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
                         }
-                    )
+                    ),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFFCBD5E1),
+                        unfocusedBorderColor = Color(0xFFE2E8F0),
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                AnimatedContent(
+                    targetState = uiState.isSearching,
+                    transitionSpec = {
+                        fadeIn() togetherWith fadeOut()
+                    },
+                    label = "Spotlight_Main_Animation_View"
+                ) { isSearchingState ->
+                    if (!isSearchingState) {
+                        HomeScreenDefaultState(
+                            recentSearches = uiState.recentSearches,
+                            onRecentItemClick = { query ->
+                                viewModel.onQueryChanged(query)
+                            },
+                            onRemoveRecent = { query ->
+                                viewModel.removeRecentSearch(query)
+                            },
+                            onClearAll = {
+                                viewModel.clearAllRecent()
+                            }
+                        )
+                    } else {
+                        SearchResultsLayout(
+                            uiState = uiState,
+                            onItemClicked = { item ->
+                                viewModel.addToRecentSearches(rawQuery)
+                                performAction(context, item, { updatedText ->
+                                    viewModel.onQueryChanged(updatedText)
+                                })
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -567,6 +801,111 @@ fun SearchResultsLayout(
 
             items(uiState.settings) { setting ->
                 SettingsResultRow(setting = setting, onClick = { onItemClicked(setting) })
+            }
+        }
+
+        // 3.5. Google Instant Answer (AI assistance)
+        if (uiState.webSearch != null && (uiState.isAiLoading || uiState.aiAnswer != null)) {
+            item {
+                Text(
+                    text = "GOOGLE INSTANT ANSWER",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF4F46E5), // Indigo-600
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+
+                Card(
+                    onClick = {
+                        uiState.webSearch.let { onItemClicked(it) }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("google_instant_answer_card"),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFFF8FAFC) // Slate 50
+                    ),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)), // Slate 200 border
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFE0E7FF)) // Light Indigo Accent
+                                    .padding(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "Instant icon",
+                                    tint = Color(0xFF4F46E5),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Assistant Search Summary",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF312E81) // Dark Indigo
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            if (uiState.isAiLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = Color(0xFF4F46E5),
+                                    strokeWidth = 2.dp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        if (uiState.isAiLoading && uiState.aiAnswer == null) {
+                            Text(
+                                text = "Searching & synthesizing web answer...",
+                                fontSize = 14.sp,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                color = Color(0xFF64748B) // Slate 500
+                            )
+                        } else if (uiState.aiAnswer != null) {
+                            Text(
+                                text = uiState.aiAnswer,
+                                fontSize = 15.sp,
+                                color = Color(0xFF1E293B), // Slate 800
+                                lineHeight = 20.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInNew,
+                                contentDescription = "Open",
+                                tint = Color(0xFF4F46E5),
+                                modifier = Modifier.size(14.dp)
+                              )
+                              Spacer(modifier = Modifier.width(4.dp))
+                              Text(
+                                  text = "Interactive link: Tap to open full Google search",
+                                  fontSize = 11.sp,
+                                  color = Color(0xFF4F46E5),
+                                  fontWeight = FontWeight.Medium
+                              )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
 
@@ -894,5 +1233,187 @@ private fun performAction(
             }
         }
         else -> {}
+    }
+}
+
+@Composable
+fun SettingsDialog(
+    viewModel: SpotlightViewModel,
+    currentTheme: com.example.viewmodel.ThemeMode,
+    currentDisplay: com.example.viewmodel.DisplayMode,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = null,
+                    tint = Color(0xFF4F46E5),
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+                Text(
+                    text = "Spotlight Settings",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Section 1: Themes
+                Column {
+                    Text(
+                        text = "VISUAL THEME / ОФОРМЛЕНИЕ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF64748B),
+                        letterSpacing = 0.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ThemeOptionRow(
+                            title = "System Default / Системная",
+                            selected = currentTheme == com.example.viewmodel.ThemeMode.SYSTEM,
+                            onClick = { viewModel.setThemeMode(com.example.viewmodel.ThemeMode.SYSTEM) }
+                        )
+                        ThemeOptionRow(
+                            title = "Light Theme / Светлая",
+                            selected = currentTheme == com.example.viewmodel.ThemeMode.LIGHT,
+                            onClick = { viewModel.setThemeMode(com.example.viewmodel.ThemeMode.LIGHT) }
+                        )
+                        ThemeOptionRow(
+                            title = "Dark Theme / Темная",
+                            selected = currentTheme == com.example.viewmodel.ThemeMode.DARK,
+                            onClick = { viewModel.setThemeMode(com.example.viewmodel.ThemeMode.DARK) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+
+                // Section 2: Display Modes
+                Column {
+                    Text(
+                        text = "WORK MODE / РЕЖИМ РАБОТЫ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF64748B),
+                        letterSpacing = 0.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        DisplayOptionRow(
+                            title = "Full Screen / Полноэкранный",
+                            description = "Standard search engine covering the screen / Обычный полноэкранный вид.",
+                            selected = currentDisplay == com.example.viewmodel.DisplayMode.FULLSCREEN,
+                            onClick = { viewModel.setDisplayMode(com.example.viewmodel.DisplayMode.FULLSCREEN) }
+                        )
+                        DisplayOptionRow(
+                            title = "Google Assistant Overlay / Снизу экрана",
+                            description = "Slick bottom drawer that pops up without covering previous app content / Поднимающаяся панель снизу ассистента.",
+                            selected = currentDisplay == com.example.viewmodel.DisplayMode.ASSISTANT_OVERLAY,
+                            onClick = { viewModel.setDisplayMode(com.example.viewmodel.DisplayMode.ASSISTANT_OVERLAY) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+
+                // Performance optimization section indicator
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFEFF6FF))
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = null,
+                        tint = Color(0xFF2563EB),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Pre-computed search filters active. Zero layout overhead and ultra-fast keystroke lookup.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF1E40AF),
+                        lineHeight = 14.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Dismiss / Готово", color = Color(0xFF4F46E5), fontWeight = FontWeight.Bold)
+            }
+        },
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    )
+}
+
+@Composable
+fun ThemeOptionRow(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF4F46E5))
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+fun DisplayOptionRow(
+    title: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF4F46E5)),
+            modifier = Modifier.padding(top = 2.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column {
+            Text(text = title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(text = description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 16.sp)
+        }
     }
 }
